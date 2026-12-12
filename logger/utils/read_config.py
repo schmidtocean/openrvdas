@@ -7,7 +7,7 @@ import glob
 import logging
 import re
 import json
-from typing import Dict, List, Any, Union
+from typing import Dict, List, Any, Optional, Union
 
 try:
     import yaml
@@ -16,12 +16,24 @@ except ModuleNotFoundError:
 
 
 ###############################################################################
-def read_config(file_path: str) -> Dict[str, Any]:
+def read_config(file_path: str,
+                errors: Optional[List[str]] = None,
+                files_read: Optional[List[str]] = None) -> Dict[str, Any]:
     """
     Read a YAML configuration file.
 
     Args:
         file_path: Path to the YAML configuration file
+        errors: Optional list to collect errors into. An error reading or
+                parsing the file is always logged, and an empty dict is
+                returned. When this list is provided, the error message is
+                also appended to it, so that the caller can tell a file
+                that could not be read from one that is empty, and can
+                report why.
+        files_read: Optional list to record files into. When provided, the
+                absolute path of the file is appended to it if it was opened
+                and read. Used to record exactly which files a configuration
+                was built from (see server/config_snapshot.py).
 
     Returns:
         Dictionary containing the YAML content or empty dict on error
@@ -30,24 +42,37 @@ def read_config(file_path: str) -> Dict[str, Any]:
         # Load the YAML file
         with open(file_path, 'r') as file:
             file_content = file.read()
-        return parse(file_content, file_path)
+        if files_read is not None:
+            files_read.append(os.path.abspath(file_path))
+        return parse(file_content, file_path, errors=errors)
 
     except FileNotFoundError:
-        logging.error(f'YAML file not found: "{file_path}"')
+        _report_error(f'YAML file not found: "{file_path}"', errors)
         return {}
     except Exception as e:
-        logging.error(f'Error reading file "{file_path}": {str(e)}')
+        _report_error(f'Error reading file "{file_path}": {str(e)}', errors)
         return {}
 
 
 ###################
-def parse(content: str, file_path: str = None) -> Dict[str, Any]:
+def _report_error(message: str, errors: Optional[List[str]] = None):
+    """Log an error and, if we've been given a list to collect errors
+    into, append it to that as well."""
+    logging.error(message)
+    if errors is not None:
+        errors.append(message)
+
+
+###################
+def parse(content: str, file_path: str = None,
+          errors: Optional[List[str]] = None) -> Dict[str, Any]:
     """
     Parse YAML content and process includes.
 
     Args:
         content: The YAML content as a string
         file_path: The original file path (for error reporting)
+        errors: Optional list to collect errors into; see read_config()
 
     Returns:
         Dictionary containing the merged YAML content or empty dict on error
@@ -65,31 +90,43 @@ def parse(content: str, file_path: str = None) -> Dict[str, Any]:
         return data
 
     except yaml.YAMLError as e:
-        logging.error(f'Invalid YAML syntax in "{file_path}": {str(e)}')
+        _report_error(f'Invalid YAML syntax in "{file_path}": {str(e)}', errors)
         return {}
     except Exception as e:
-        logging.error(f'Error parsing YAML in "{file_path}": {str(e)}')
+        _report_error(f'Error parsing YAML in "{file_path}": {str(e)}', errors)
         return {}
 
 
 ###################
-def expand_cruise_definition(input_dict):
+def expand_cruise_definition(input_dict, errors: Optional[List[str]] = None,
+                             files_read: Optional[List[str]] = None):
     """
     Expand a configuration dictionary with loggers and configs structure.
+
+    Args:
+        input_dict: The configuration dictionary to expand.
+        errors: Optional list to collect non-fatal errors into. When provided,
+                per-item errors (bad template reference, missing config, etc.)
+                are appended and processing continues so all errors are
+                surfaced at once. Fatal structural errors (missing 'loggers'
+                key, etc.) still raise ValueError regardless. Errors
+                reading or parsing an included file are also appended.
+        files_read: Optional list into which the absolute path of each
+                included file read is appended; see read_config().
     """
     # First handle includes to get all templates loaded
-    result = expand_includes(input_dict)
+    result = expand_includes(input_dict, errors=errors, files_read=files_read)
 
     # Process both logger and config templates
-    result = expand_templates(result)
+    result = expand_templates(result, errors=errors)
 
     # Now do the global variable substitution
     global_variables = result.get('variables', {})
     result = substitute_variables(result, global_variables)
 
     # Continue with the rest of the process
-    result = expand_logger_definitions(result)
-    result = expand_modes(result)
+    result = expand_logger_definitions(result, errors=errors)
+    result = expand_modes(result, errors=errors)
 
     unmatched_vars = find_unmatched_variables(result)
     if unmatched_vars:
@@ -128,14 +165,26 @@ def expand_wildcards(include_pattern: str, base_dir: str) -> List[str]:
 
 
 ###################
-def expand_includes(input_dict: dict) -> Dict[str, Any]:
+def expand_includes(input_dict: dict,
+                    errors: Optional[List[str]] = None,
+                    files_read: Optional[List[str]] = None,
+                    _including: frozenset = frozenset()) -> Dict[str, Any]:
     """
     Recursively process any included YAML files and merge them into the top
-    level.
+    level. An included file's own includes are expanded too, so a file may
+    consist of nothing but includes (as logger/devices/NMEA_0183.yaml does).
+    Nested includes are resolved like top-level ones: relative to the project
+    directory, unless the included file sets its own 'includes_base_dir'.
 
     Args:
         input_dict (dict): The input dictionary optionally containing
                            'includes' and 'includes_base_dir' keys.
+        errors: Optional list to collect errors reading or parsing the
+                included files into; see read_config()
+        files_read: Optional list to record the included files read into;
+                see read_config()
+        _including: Absolute paths of the files whose includes are being
+                expanded, to detect a file that includes itself. Internal.
 
     Returns:
         Dictionary containing the merged YAML content or empty dict on error
@@ -169,12 +218,20 @@ def expand_includes(input_dict: dict) -> Dict[str, Any]:
 
             # Process each matching file
             for include_path in matching_files:
-                # Use the directory of the include_path as the base_dir for
-                # nested includes
                 file_path = os.path.join(base_dir, include_path)
+                abs_path = os.path.abspath(file_path)
+                if abs_path in _including:
+                    _report_error(f'Include cycle: "{file_path}" includes itself, '
+                                  'directly or through other files; skipping it.',
+                                  errors)
+                    continue
 
-                # Load the included file
-                included_content = read_config(file_path)
+                # Load the included file, and expand its own includes
+                included_content = read_config(file_path, errors=errors,
+                                               files_read=files_read)
+                included_content = expand_includes(
+                    included_content, errors=errors, files_read=files_read,
+                    _including=_including | {abs_path})
 
                 # Merge with current data
                 included_data = deep_merge(included_data, included_content)
@@ -233,7 +290,8 @@ def deep_merge(base: Dict[str, Any],
 
 ###################
 def expand_templates(
-    cruise_definition: Dict[str, Dict[str, Any]]
+    cruise_definition: Dict[str, Dict[str, Any]],
+    errors: Optional[List[str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """
     Process a complete configuration dictionary with templates.
@@ -255,8 +313,11 @@ def expand_templates(
     # FIRST PHASE: Process logger templates
     for logger_name, logger_def in cruise_definition.get('loggers', {}).items():  # noqa E501
         if not isinstance(logger_def, dict):
-            raise ValueError(f'Malformed logger definition for {logger_name}; '
-                             f'should be dict.')
+            msg = f'Malformed logger definition for {logger_name}; should be dict.'
+            if errors is not None:
+                errors.append(msg)
+                continue
+            raise ValueError(msg)
 
         # Skip loggers that don't use logger_templates
         template_name = logger_def.get('logger_template')
@@ -274,8 +335,11 @@ def expand_templates(
         # Get the template
         template = logger_templates.get(template_name)
         if not template:
-            raise ValueError(f"Template '{template_name}' not found in "
-                             f"logger_templates")
+            msg = f"Template '{template_name}' not found in logger_templates"
+            if errors is not None:
+                errors.append(msg)
+                continue
+            raise ValueError(msg)
 
         # Overlay the template on the existing logger definition,
         # overwriting configs, etc.
@@ -290,6 +354,9 @@ def expand_templates(
                                                         effective_variables)
         except ValueError as e:
             logging.error(f"Error processing logger '{logger_name}': {e}")
+            if errors is not None:
+                errors.append(str(e))
+                continue
             raise
 
         # Clean up things that aren't needed
@@ -322,8 +389,11 @@ def expand_templates(
             template_name = config_def.get('config_template')
             template = config_templates.get(template_name)
             if not template:
-                raise ValueError(f"Template '{template_name}' not found in "
-                                 f"config_templates")
+                msg = f"Template '{template_name}' not found in config_templates"
+                if errors is not None:
+                    errors.append(msg)
+                    continue
+                raise ValueError(msg)
 
             # Setup effective variables by merging global, logger, and config
             # variables
@@ -366,6 +436,9 @@ def expand_templates(
                               f"logger '{logger_name}'")
                 logging.error(f"Available variables: "
                               f"{', '.join(sorted(effective_variables.keys()))}")  # noqa E501
+                if errors is not None:
+                    errors.append(str(e))
+                    continue
                 raise
 
             # Merge any extra non-template keys from the original config
@@ -590,7 +663,7 @@ def substitute_variables(config: ConfigValue,
 
 
 ###################
-def expand_logger_definitions(input_dict):
+def expand_logger_definitions(input_dict, errors: Optional[List[str]] = None):
     """
     Expand a configuration dictionary with loggers and configs structure.
 
@@ -693,8 +766,11 @@ def expand_logger_definitions(input_dict):
             # Verify each referenced config exists in top-level configs
             for config_name in logger_configs:
                 if config_name not in result['configs']:
-                    raise ValueError(f"Referenced config '{config_name}' "
-                                     "not found in top-level configs")
+                    msg = f"Referenced config '{config_name}' not found in top-level configs"
+                    if errors is not None:
+                        errors.append(msg)
+                        continue
+                    raise ValueError(msg)
 
         # Handle the case where configs is a dictionary of dictionaries
         elif isinstance(logger_configs, dict):
@@ -724,7 +800,7 @@ def expand_logger_definitions(input_dict):
 
 
 ###################
-def expand_modes(input_dict):
+def expand_modes(input_dict, errors: Optional[List[str]] = None):
     """
     Expand or infer the modes section of a cruise definition dict.
 
@@ -759,7 +835,7 @@ def expand_modes(input_dict):
     modes = input_dict.get('modes')
     if not modes:
         logging.warning('No "modes" section found. Generating default mode.')
-        return generate_default_mode(input_dict)
+        return generate_default_mode(input_dict, errors=errors)
 
     # 'modes' is there. Is it a dict?
     if not isinstance(modes, dict):
@@ -771,13 +847,25 @@ def expand_modes(input_dict):
 
     loggers = input_dict.get('loggers')
     for mode_name, mode_configs in input_dict.get('modes').items():
-        # Mode is already in expanded form - nothing to do
+        # Mode is already in expanded dict form: validate referenced configs exist
         if isinstance(mode_configs, dict):
+            top_level_configs = input_dict.get('configs', {})
+            for logger_name, config_name in mode_configs.items():
+                if config_name not in top_level_configs:
+                    msg = (f"Config '{config_name}' for logger '{logger_name}' "
+                           f"in mode '{mode_name}' not found in top-level configs")
+                    if errors is not None:
+                        errors.append(msg)
+                    else:
+                        raise ValueError(msg)
             continue
 
         if not isinstance(mode_configs, list):
-            raise ValueError(f"Mode {mode_name} must be either dict "
-                             f"or list; found {type(mode_configs)}")
+            msg = f"Mode {mode_name} must be either dict or list; found {type(mode_configs)}"
+            if errors is not None:
+                errors.append(msg)
+                continue
+            raise ValueError(msg)
 
         # If here, we've got a list of configs that should be run in this mode.
         # Figure out which loggers they belong to and expand into the normal
@@ -789,20 +877,30 @@ def expand_modes(input_dict):
             for logger_name, logger_def in loggers.items():
                 logger_configs = logger_def.get('configs')
                 if not logger_configs:
-                    raise ValueError(f"Logger {logger_name} has no configs!")
+                    msg = f"Logger {logger_name} has no configs!"
+                    if errors is not None:
+                        errors.append(msg)
+                        continue
+                    raise ValueError(msg)
                 if config_name in logger_configs:
                     mode_dict[logger_name] = config_name
                     found = True
                     break
             if not found:
-                raise ValueError(f"No logger found for {config_name} in "
-                                 f"mode {mode_name}")
+                msg = f"No logger found for {config_name} in mode {mode_name}"
+                if errors is not None:
+                    errors.append(msg)
+                    continue
+                raise ValueError(msg)
 
         # Now confirm that each logger has had a config defined
         for logger_name in loggers:
             if logger_name not in mode_dict:
-                raise ValueError(f"No config defined for {logger_name} "
-                                 f"in mode {mode_name}")
+                msg = f"No config defined for {logger_name} in mode {mode_name}"
+                if errors is not None:
+                    errors.append(msg)
+                else:
+                    raise ValueError(msg)
 
         # Replace the config list with newly-created config dict
         result['modes'][mode_name] = mode_dict
@@ -817,7 +915,7 @@ def expand_modes(input_dict):
 
 
 ###################
-def generate_default_mode(input_dict):
+def generate_default_mode(input_dict, errors: Optional[List[str]] = None):
     """
     If no 'modes' section is present in input_dict, create one that has a
     single mode, named 'default', using the first config defined for each
@@ -847,15 +945,22 @@ def generate_default_mode(input_dict):
     for logger_name, logger_data in input_dict['loggers'].items():
         # Skip if no configs key in this logger
         if 'configs' not in logger_data:
-            raise ValueError(f"Logger {logger_name} has no configs")
+            msg = f"Logger {logger_name} has no configs"
+            if errors is not None:
+                errors.append(msg)
+                continue
+            raise ValueError(msg)
         # Get the configs for this logger
         logger_configs = logger_data['configs']
 
         # Handle the case where configs is a list of strings
         if not isinstance(logger_configs, list) or not len(logger_configs):
-            raise ValueError(f"Logger {logger_name} config list is not a "
-                             f"list? Found type {type(logger_configs)}: "
-                             f"{logger_configs}")
+            msg = (f"Logger {logger_name} config list is not a list? "
+                   f"Found type {type(logger_configs)}: {logger_configs}")
+            if errors is not None:
+                errors.append(msg)
+                continue
+            raise ValueError(msg)
         default_mode[logger_name] = logger_configs[0]
     result['modes'] = {'default': default_mode}
     result['default_mode'] = 'default'
@@ -918,7 +1023,7 @@ def _extract_from_string(text: str) -> List[str]:
 
 
 ##############################################################################
-def load_definitions(definition_path):
+def load_definitions(definition_path, files_read: Optional[List[str]] = None):
     """
     Load and merge device definitions from YAML files.
 
@@ -946,6 +1051,8 @@ def load_definitions(definition_path):
     Args:
         definition_path: Comma-separated glob patterns for definition files.
                         Example: 'local/devices/*.yaml,contrib/devices/*.yaml'
+        files_read: Optional list to record each definition file read, and
+                        any file it includes, into; see read_config().
 
     Returns:
         Dict with structure:
@@ -972,8 +1079,8 @@ def load_definitions(definition_path):
         return definitions
 
     for filename in def_files:
-        file_defs = read_config(filename)
-        file_defs = expand_includes(file_defs)
+        file_defs = read_config(filename, files_read=files_read)
+        file_defs = expand_includes(file_defs, files_read=files_read)
 
         for key, val in file_defs.items():
             # New format: 'devices' key contains dict of device definitions
