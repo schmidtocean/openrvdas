@@ -1,0 +1,1 @@
+Timestamp,Tension_kg,Payout_m,Rate_m/min,InclinometerX_deg,InclinometerY_deg

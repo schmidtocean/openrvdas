@@ -925,6 +925,20 @@ devices:
       Payout: "Winch_Odim_Payout"
 
   ######################################
+  winch_hawboldt:
+    category: "device"
+    device_type: "Winch"
+    serial_number: "unknown"
+    description: "Hawboldt"
+
+    fields:
+      Tension: "Winch_Hawboldt_Tension"
+      Rate: "Winch_Hawboldt_Rate"
+      Payout: "Winch_Hawboldt_Payout"
+      InclinometerX: "Winch_Hawboldt_InclinometerX"
+      InclinometerY: "Winch_Hawboldt_InclinometerY"
+
+  ######################################
   windsonic_fm:
     category: "device"
     device_type: "Windsonic"

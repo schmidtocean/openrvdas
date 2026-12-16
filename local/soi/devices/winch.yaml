@@ -18,6 +18,11 @@ Winch:
     SB: "{Payout:og},{:S}{:s}{:S}{:s}{:S}{Rate:og},{:S}{:s}{:S}{:s}{:S}{Tension:og}{:S}{:s}{:S}{:s}{:S}"
     RC: "$RC03,{Tension:g},{Rate:g},{Payout:g},{:d}*{CheckSum:x}"
     R3: "$R30C,{Date:S},{Timestamp:S},{Tension:g},{Rate:g},{Payout:g},{:g},{:g}"
+    # Hawboldt OS-42 (spec from Hawboldt, 2026-12-15): $tension,payout,speed,incX,incY, then CRLF; fixed width, comma after
+    # every field. Their PLC literal is '$$', which is an escaped single '$'; HAWBOLDT_DD covers a literal '$$'.
+    #$  1520.0,   345.60,    12.5, 1.20,-0.80,
+    HAWBOLDT: "${Tension:og},{Payout:og},{Rate:og},{InclinometerX:og},{InclinometerY:og},"
+    HAWBOLDT_DD: "$${Tension:og},{Payout:og},{Rate:og},{InclinometerX:og},{InclinometerY:og},"
     #SB: "{Payout:og},Cable Speed [m]:{Rate:og},Cable Tension [Te]:{Tension:og}Cable Length [m]:"   
   ########
   # Optional metadata to help make sense of the parsed values.
@@ -37,5 +42,11 @@ Winch:
     Payout:
       units: "m"
       description: "Wire Payout"
+    InclinometerX:
+      units: "deg"
+      description: "Docking Head Inclinometer X"
+    InclinometerY:
+      units: "deg"
+      description: "Docking Head Inclinometer Y"
 
 
