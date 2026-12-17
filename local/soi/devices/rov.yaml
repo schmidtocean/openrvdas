@@ -345,6 +345,8 @@ Sprint:
   format:
     # $SPRINT,-3.39478,-5.44373,193.689,1,33.10081804,-117.88264381,1,-0.007,0,-0.001,0.8,1,451.22,1
     # $SPRINT,-1.01074,-3.41125,95.7788,1,33.09992134,-117.88237165,1,0.005,0.004,-0.003,0,1,446.78,1
+    # Velocity_Fwd/Velocity_Stbd carry earth-frame north/east velocity, not vehicle forward/starboard.
+    # Names are kept so InfluxDB fields, Grafana panels and archived file headers stay continuous.
     SPRINT: "$SPRINT,{Roll:og},{Pitch:og},{HeadingTrue:og},{OrientStatus:od},{Latitude:of},{Longitude:of},{PositionStatus:od},{Velocity_Fwd:og},{Velocity_Stbd:og},{Velocity_Down:og},{Altitude_m:og},{Altitude_Status:od},{Depth_m:og},{Depth_Used:od},"
     # $SPRINTDIAG,1,0,0,1,1,6.25062,6.24309,352.629,0.0704395,0.0518876
     # $SPRINTDIAG,1,1,0,1,1,1.31063,1.30939,349.955,0.0545468,0.0495741
@@ -373,17 +375,17 @@ Sprint:
       units: ""
       description: ""
     Velocity_Fwd:
-      units: "Forward velocity"
-      description: "m/s"
+      units: "m/s"
+      description: "North velocity (earth frame, not vehicle forward)"
     Velocity_Stbd:
-      units: "Starboard velocity"
-      description: "m/s"
+      units: "m/s"
+      description: "East velocity (earth frame, not vehicle starboard)"
     Velocity_Down:
-      units: "Downward velocity"
-      description: ""
+      units: "m/s"
+      description: "Down velocity, positive as depth increases"
     Altitude_m:
-      units: "Altitude of vehicle"
-      description: ""
+      units: "m"
+      description: "Altitude of vehicle"
     Altitude_Status:
       units: ""
       description: ""
