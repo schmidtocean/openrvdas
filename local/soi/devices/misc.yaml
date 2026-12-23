@@ -28,6 +28,38 @@ Fluorometer:
       description: "Raw Chl Signal"
 
 ######################################
+FLNTU:
+  category: "device_type"
+  description: "WET Labs ECO FLNTU chlorophyll and turbidity"
+
+  # Counts, from the ECO FLNTU manual: date, time, 695, chl, 700, ntu, therm
+  # 08/03/07 11:22:51 695 49 700 69 536
+  # The Eng layouts are not from a real sample: they follow Fluorometer, where the
+  # engineering value comes before its wavelength. Check them against the live stream.
+  format:
+    Counts: "{Date:S} {Time:S} {:d} {ChlSigRaw:d} {:d} {TurbidityRaw:d} {Therm:d}"
+    EngAndCounts: "{Date:S} {Time:S} {ChlSig:g} {:d} {ChlSigRaw:d} {Turbidity:g} {:d} {TurbidityRaw:d} {Therm:d}"
+    ChlEngAndCounts: "{Date:S} {Time:S} {ChlSig:g} {:d} {ChlSigRaw:d} {:d} {TurbidityRaw:d} {Therm:d}"
+    EngOnly: "{Date:S} {Time:S} {:d} {ChlSig:g} {:d} {Turbidity:g} {Therm:d}"
+
+  fields:
+    ChlSig:
+      units: "ug/l"
+      description: "Chlorophyll concentration"
+    ChlSigRaw:
+      units: "counts"
+      description: "Raw chlorophyll signal"
+    Turbidity:
+      units: "NTU"
+      description: "Turbidity"
+    TurbidityRaw:
+      units: "counts"
+      description: "Raw turbidity signal"
+    Therm:
+      units: "counts"
+      description: "Thermistor"
+
+######################################
 MET4:
   category: "device_type"
   description: "Paroscientific MET4"

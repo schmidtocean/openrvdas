@@ -50,6 +50,20 @@ devices:
       SoundVelocity: "SB_CTD_UVSVX_SoundVelocity"
 
   ######################################
+  sb_flntu:
+    category: "device"
+    device_type: "FLNTU"
+    serial_number: "unknown"
+    description: "Temporary install, added 2026-12-23"
+
+    fields:
+      ChlSig: "SB_FLNTU_ChlSig"
+      ChlSigRaw: "SB_FLNTU_ChlSigRaw"
+      Turbidity: "SB_FLNTU_Turbidity"
+      TurbidityRaw: "SB_FLNTU_TurbidityRaw"
+      Therm: "SB_FLNTU_Therm"
+
+  ######################################
   sb_hightemp_pt100:
     category: "device"
     device_type: "Hightemp_PT100"
