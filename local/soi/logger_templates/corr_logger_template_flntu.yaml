@@ -1,0 +1,117 @@
+# ---------------------------------------------------------------------------
+# Template: corr_logger_template_flntu
+#
+# Description:
+#   Converts an ECO FLNTU's raw counts to chlorophyll (ug/l) and turbidity (NTU)
+#   with SlopeCorrectionTransform, then writes them to the CDS, InfluxDB and a
+#   text file. The sensor's raw logger is not changed.
+#
+# Required Logger Variables:
+#   - chl_raw_field:       (string) Raw chlorophyll counts field to read
+#   - chl_field:           (string) The name for the converted chlorophyll field
+#   - chl_slope:           (float)  Scale factor from the characterization sheet
+#   - chl_offset:          (float)  -(scale factor * dark counts)
+#   - turbidity_raw_field: (string) Raw turbidity counts field to read
+#   - turbidity_field:     (string) The name for the converted turbidity field
+#   - turbidity_slope:     (float)  Scale factor from the characterization sheet
+#   - turbidity_offset:    (float)  -(scale factor * dark counts)
+#   - measurement_name:    (string) The measurement name for InfluxDB writers
+#
+# ---------------------------------------------------------------------------
+logger_templates:
+  corr_logger_template_flntu:
+
+    # The common base holds the shared reader and core transform logic.
+    # Its output is always structured data.
+    base: &base
+      readers:
+      - class: CachedDataReader
+        kwargs:
+          data_server: <<cdw_port>>
+          subscription:
+            fields:
+              <<chl_raw_field>>: {seconds: 0}
+              <<turbidity_raw_field>>: {seconds: 0}
+
+      transforms:
+      - class: SlopeCorrectionTransform
+        module: contrib.soi.logger.transforms.slopecorrection_transform
+        kwargs:
+          slopes: '<<chl_raw_field>>:<<chl_slope>>:<<chl_offset>>,<<turbidity_raw_field>>:<<turbidity_slope>>:<<turbidity_offset>>'
+          output_fields:
+            <<chl_raw_field>>: <<chl_field>>
+            <<turbidity_raw_field>>: <<turbidity_field>>
+
+    # Available reusable writer components
+      # Simple writers that consume structured data
+    writers: &writers
+      cached: &cached_writer
+        class: CachedDataWriter
+        kwargs:
+          data_server: <<cdw_port>>
+
+      influx: &influx_writer
+        class: InfluxDBWriter
+        kwargs:
+          bucket_name: <<influxdb_default_bucket>>
+          measurement_name: <<measurement_name>>
+
+      influx_restricted: &influx_writer_restricted
+        class: InfluxDBWriter
+        kwargs:
+          bucket_name: <<influxdb_restricted_bucket>>
+          measurement_name: <<measurement_name>>
+
+      # Base file writer definition (to be wrapped by the ComposedWriter)
+      file: &file_writer
+        class: LogfileWriter
+        kwargs:
+          header_file: <<header_dir>>/flntu_corr_hdr.txt
+          filebase: <<file_root>>/<<cruise>>_<<logger>>
+          split_char: ','
+          suffix: '.txt'
+
+      # ComposedWriter to format structured data into a string for file output
+      file_from_structured: &file_from_structured
+        class: ComposedWriter
+        kwargs:
+          transforms:
+          - class: FormatTransform
+            module: logger.transforms.format_transform
+            kwargs:
+              # The reading's own time, so the file lines up with the raw one
+              format_str: '{timestamp},{<<chl_field>>:.3f},{<<turbidity_field>>:.3f}'
+              use_iso_timestamp: True
+          writers:
+          - *file_writer # Uses the base file writer component
+
+    # Compose logger from defined components
+    configs:
+      'off': {}
+
+      # Writes structured data directly to InfluxDB and cache
+      influx:
+        <<: *base
+        writers:
+        - *cached_writer
+        - *influx_writer
+
+      influx_restricted:
+        <<: *base
+        writers:
+        - *cached_writer
+        - *influx_writer_restricted
+
+      # Takes structured data, formats it, and writes to a file
+      file:
+        <<: *base
+        writers:
+        - *file_from_structured
+
+      # Writes to both destinations applying formatting only for the file
+      file+influx:
+        <<: *base
+        writers:
+        - *cached_writer
+        - *influx_writer
+        - *file_from_structured
